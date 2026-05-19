@@ -28,9 +28,7 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include <stdio.h>
-#include "app.h"
 #include "st7735.h"
-#include "fonts.h"
 #include "testimg.h"
 /* USER CODE END Includes */
 

@@ -28,10 +28,11 @@
 #include <stdio.h>
 #include <stdbool.h>
 #include <string.h>
-#include "app.h"
 #include "st7735.h"
+#include "ds18b20.h"
 #include "fonts.h"
 #include "testimg.h"
+#include "onewire.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -67,11 +68,6 @@ const osThreadAttr_t lcdTask_attributes = {
   .priority = (osPriority_t) osPriorityLow,
   .stack_size = 128 * 4
 };
-/* Definitions for myTimer01 */
-osTimerId_t myTimer01Handle;
-const osTimerAttr_t myTimer01_attributes = {
-  .name = "myTimer01"
-};
 
 /* Private function prototypes -----------------------------------------------*/
 /* USER CODE BEGIN FunctionPrototypes */
@@ -80,7 +76,6 @@ const osTimerAttr_t myTimer01_attributes = {
 
 void StartDefaultTask(void *argument);
 void StartLCDTask(void *argument);
-void Callback01(void *argument);
 
 void MX_FREERTOS_Init(void); /* (MISRA C 2004 rule 8.1) */
 
@@ -101,10 +96,6 @@ void MX_FREERTOS_Init(void) {
   /* USER CODE BEGIN RTOS_SEMAPHORES */
   /* add semaphores, ... */
   /* USER CODE END RTOS_SEMAPHORES */
-
-  /* Create the timer(s) */
-  /* creation of myTimer01 */
-  myTimer01Handle = osTimerNew(Callback01, osTimerPeriodic, NULL, &myTimer01_attributes);
 
   /* USER CODE BEGIN RTOS_TIMERS */
   /* start timers, add new ones, ... */
@@ -149,30 +140,89 @@ void StartDefaultTask(void *argument)
   // 启动 10ms 定时器
   HAL_TIM_Base_Start_IT(&htim17);
   printf("tim17 stared\n");
-  // HAL_TIM_RegisterCallback(&htim17, HAL_TIM_PERIOD_ELAPSED_CB_ID, HAL_TIM_PeriodElapsedCallback);
 
-  // HAL_DMA_Start(DMA1, (uint32_t)ST7735_SPI_DMA_TX_BUFFER, (uint32_t)ST7735_SPI_DMA_TX_BUFFER_SIZE);
+  OneWire_Init();
 
-// printf("App_Init\n");
-  App_Init();
+  // DS18B20 设备列表 最多 MAX_DEVICES 个设备
+  uint8_t ds18b20_rom_list[DS18B20_MAX_DEVICES * 8] = {0};
+  // 获取到的设备数量
+  uint8_t ds18b20_device_count = 0;
+  // 当前读取的设备索引
+  uint16_t step = 0;
+  uint8_t device_idx = 0;
+  uint8_t cnv_times = 0;
 
     printf("Run loop\n");
   /* Infinite loop */
-  for(;;)
-  {
-    // g_tick_10ms 定义在 main.h 中
-    if (g_tick_10ms)
-    {
-      g_tick_10ms = false;
-      fps_ms+=10;
-      App_Pre10ms();
-    }
+    for (;;) {
+      // g_tick_10ms 定义在 main.h 中
+      if (g_tick_10ms) {
+        g_tick_10ms = false;
+        fps_ms += 10;
+      }
 
-    // printf("App_Task\n");
-    App_Task();
-    osDelay(1);
-  }
-  /* USER CODE END StartDefaultTask */
+      step++;
+      switch (step) {
+      default:
+        break;
+      // 准备
+      case 1:
+        for (int i = 0; i < sizeof(ds18b20_rom_list); i++) {
+          ds18b20_rom_list[i] = 0;
+        }
+        ds18b20_device_count = 0;
+        device_idx = 0;
+        cnv_times = 0;
+        break;
+
+      case 4:
+        if (!DS18B20_SearchRom(ds18b20_rom_list, &ds18b20_device_count))
+        {
+          step = 0;
+          break;
+        }
+        // 打印所有
+        for (int i = 0; i < ds18b20_device_count; i++) {
+          printf("DS18B20 Device #%d: [", i);
+          for (int j = 0; j < 8; j++) {
+            printf("%02X", ds18b20_rom_list[i * 8 + j]);
+          }
+          printf("] \n");
+        }
+        break;
+
+      case 6:
+        // 启动所有转换
+        if (!DS18B20_StartConversion(NULL)) {
+          step = 0;
+          break;
+        }
+        device_idx = 0;
+        cnv_times++;
+        break;
+
+      case 800:
+      case 1200:
+        float temp =
+            DS18B20_ReadTemperature(&ds18b20_rom_list[device_idx * 8]);
+        if (temp > -999.0f) {
+          printf("temp: %.3f C \n", temp);
+          // update_temp(temp);
+        } else {
+          printf("Device Read ERROR!\n");
+        }
+        device_idx = (device_idx + 1) % ds18b20_device_count;
+        break;
+
+      case 4000:
+        // 累计 5 次转换后，重新开始
+        step = cnv_times > 5 ? 0 : 5;
+        break;
+      }
+
+      osDelay(1);
+    }
+    /* USER CODE END StartDefaultTask */
 }
 
 /* USER CODE BEGIN Header_StartLCDTask */
@@ -307,14 +357,6 @@ void StartLCDTask(void *argument)
     osDelay(6);
   }
   /* USER CODE END StartLCDTask */
-}
-
-/* Callback01 function */
-void Callback01(void *argument)
-{
-  /* USER CODE BEGIN Callback01 */
-
-  /* USER CODE END Callback01 */
 }
 
 /* Private application code --------------------------------------------------*/

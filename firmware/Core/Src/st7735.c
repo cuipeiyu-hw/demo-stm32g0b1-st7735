@@ -5,8 +5,21 @@
 #include "cmsis_os2.h"
 #include "malloc.h"
 #include "string.h"
+#include <stdbool.h>
 
 #define DELAY 0x80
+
+// DMA 传输完成标志
+static volatile bool spi_dma_tx_done = true;
+
+// DMA 传输完成回调
+void HAL_SPI_TxCpltCallback(SPI_HandleTypeDef *hspi) {
+    if (hspi == &ST7735_SPI_PORT) {
+        spi_dma_tx_done = true;
+        // 调试：翻转 LED 确认回调被调用 (根据实际 GPIO 调整)
+        // HAL_GPIO_TogglePin(GPIOB, GPIO_PIN_5);
+    }
+}
 
 // 定义前后帧缓冲区 (建议放在外部 SRAM 或使用静态全局变量)
 uint16_t front_buffer[ST7735_HEIGHT][ST7735_WIDTH]; // 上一帧的实际显示内容
@@ -107,14 +120,24 @@ static void ST7735_Reset() {
 }
 
 static void ST7735_WriteCommand(uint8_t cmd) {
+    // 等待之前的 DMA 传输完成
+    while (!spi_dma_tx_done) {
+        osDelay(1);
+    }
     HAL_GPIO_WritePin(ST7735_DC_GPIO_Port, ST7735_DC_Pin, GPIO_PIN_RESET);
-    HAL_SPI_Transmit(&ST7735_SPI_PORT, &cmd, sizeof(cmd), HAL_MAX_DELAY);
+    spi_dma_tx_done = false;
+    HAL_SPI_Transmit_DMA(&ST7735_SPI_PORT, &cmd, sizeof(cmd));
 }
 
 static void ST7735_WriteData(uint8_t* buff, size_t buff_size) {
+    // 等待之前的 DMA 传输完成
+    while (!spi_dma_tx_done) {
+        osDelay(1);
+    }
+
     HAL_GPIO_WritePin(ST7735_DC_GPIO_Port, ST7735_DC_Pin, GPIO_PIN_SET);
-    // HAL_SPI_Transmit_DMA(&ST7735_SPI_PORT, buff, buff_size);
-    HAL_SPI_Transmit(&ST7735_SPI_PORT, buff, buff_size, HAL_MAX_DELAY);
+    spi_dma_tx_done = false;
+    HAL_SPI_Transmit_DMA(&ST7735_SPI_PORT, buff, buff_size);
 }
 
 static void ST7735_ExecuteCommandList(const uint8_t *addr) {
