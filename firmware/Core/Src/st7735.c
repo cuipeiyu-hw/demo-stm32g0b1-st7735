@@ -8,6 +8,10 @@
 
 #define DELAY 0x80
 
+// 定义前后帧缓冲区 (建议放在外部 SRAM 或使用静态全局变量)
+uint16_t front_buffer[ST7735_HEIGHT][ST7735_WIDTH]; // 上一帧的实际显示内容
+uint16_t back_buffer[ST7735_HEIGHT][ST7735_WIDTH];  // 正在绘制的下一帧内容
+
 // based on Adafruit ST7735 library for Arduino
 static const uint8_t
   init_cmds1[] = {            // Init for 7735R, part 1 (red or green tab)
@@ -143,13 +147,13 @@ static void ST7735_ExecuteCommandList(const uint8_t *addr) {
 static void ST7735_SetAddressWindow(uint8_t x0, uint8_t y0, uint8_t x1, uint8_t y1) {
     // column address set
     ST7735_WriteCommand(ST7735_CASET);
-    uint8_t data[] = { 0x00, x0 + ST7735_XSTART, 0x00, x1 + ST7735_XSTART };
+    uint8_t data[] = { 0x00, x0, 0x00, x1 };
     ST7735_WriteData(data, sizeof(data));
 
     // row address set
     ST7735_WriteCommand(ST7735_RASET);
-    data[1] = y0 + ST7735_YSTART;
-    data[3] = y1 + ST7735_YSTART;
+    data[1] = y0;
+    data[3] = y1;
     ST7735_WriteData(data, sizeof(data));
 
     // write to RAM
@@ -169,29 +173,19 @@ void ST7735_DrawPixel(uint16_t x, uint16_t y, uint16_t color) {
     if((x >= ST7735_WIDTH) || (y >= ST7735_HEIGHT))
         return;
 
-    ST7735_Select();
-
-    ST7735_SetAddressWindow(x, y, x+1, y+1);
-    uint8_t data[] = { color >> 8, color & 0xFF };
-    ST7735_WriteData(data, sizeof(data));
-
-    ST7735_Unselect();
+    back_buffer[y][x] = color;
 }
 
 static void ST7735_WriteChar(uint16_t x, uint16_t y, char ch, FontDef font, uint16_t color, uint16_t bgcolor) {
     uint32_t i, b, j;
 
-    ST7735_SetAddressWindow(x, y, x+font.width-1, y+font.height-1);
-
     for(i = 0; i < font.height; i++) {
         b = font.data[(ch - 32) * font.height + i];
         for(j = 0; j < font.width; j++) {
             if((b << j) & 0x8000)  {
-                uint8_t data[] = { color >> 8, color & 0xFF };
-                ST7735_WriteData(data, sizeof(data));
+                back_buffer[y + i][x + j] = color;
             } else {
-                uint8_t data[] = { bgcolor >> 8, bgcolor & 0xFF };
-                ST7735_WriteData(data, sizeof(data));
+                back_buffer[y + i][x + j] = bgcolor;
             }
         }
     }
@@ -215,8 +209,6 @@ static void ST7735_WriteChar(uint16_t x, uint16_t y, char ch, FontDef font, uint
 */
 
 void ST7735_WriteString(uint16_t x, uint16_t y, const char* str, FontDef font, uint16_t color, uint16_t bgcolor) {
-    ST7735_Select();
-
     while(*str) {
         if(x + font.width >= ST7735_WIDTH) {
             x = 0;
@@ -236,8 +228,6 @@ void ST7735_WriteString(uint16_t x, uint16_t y, const char* str, FontDef font, u
         x += font.width;
         str++;
     }
-
-    ST7735_Unselect();
 }
 
 void ST7735_FillRectangle(uint16_t x, uint16_t y, uint16_t w, uint16_t h, uint16_t color) {
@@ -246,18 +236,11 @@ void ST7735_FillRectangle(uint16_t x, uint16_t y, uint16_t w, uint16_t h, uint16
     if((x + w - 1) >= ST7735_WIDTH) w = ST7735_WIDTH - x;
     if((y + h - 1) >= ST7735_HEIGHT) h = ST7735_HEIGHT - y;
 
-    ST7735_Select();
-    ST7735_SetAddressWindow(x, y, x+w-1, y+h-1);
-
-    uint8_t data[] = { color >> 8, color & 0xFF };
-    HAL_GPIO_WritePin(ST7735_DC_GPIO_Port, ST7735_DC_Pin, GPIO_PIN_SET);
-    for(y = h; y > 0; y--) {
-        for(x = w; x > 0; x--) {
-            HAL_SPI_Transmit(&ST7735_SPI_PORT, data, sizeof(data), HAL_MAX_DELAY);
+    for(uint16_t row = y; row < y + h; row++) {
+        for(uint16_t col = x; col < x + w; col++) {
+            back_buffer[row][col] = color;
         }
     }
-
-    ST7735_Unselect();
 }
 
 void ST7735_FillRectangleFast(uint16_t x, uint16_t y, uint16_t w, uint16_t h, uint16_t color) {
@@ -266,29 +249,19 @@ void ST7735_FillRectangleFast(uint16_t x, uint16_t y, uint16_t w, uint16_t h, ui
     if((x + w - 1) >= ST7735_WIDTH) w = ST7735_WIDTH - x;
     if((y + h - 1) >= ST7735_HEIGHT) h = ST7735_HEIGHT - y;
 
-    ST7735_Select();
-    ST7735_SetAddressWindow(x, y, x+w-1, y+h-1);
-
-    // Prepare whole line in a single buffer
-    uint8_t pixel[] = { color >> 8, color & 0xFF };
-    uint8_t *line = malloc(w * sizeof(pixel));
-    for(x = 0; x < w; ++x)
-    	memcpy(line + x * sizeof(pixel), pixel, sizeof(pixel));
-
-    HAL_GPIO_WritePin(ST7735_DC_GPIO_Port, ST7735_DC_Pin, GPIO_PIN_SET);
-    for(y = h; y > 0; y--)
-        HAL_SPI_Transmit(&ST7735_SPI_PORT, line, w * sizeof(pixel), HAL_MAX_DELAY);
-
-    free(line);
-    ST7735_Unselect();
+    for(uint16_t row = y; row < y + h; row++) {
+        for(uint16_t col = x; col < x + w; col++) {
+            back_buffer[row][col] = color;
+        }
+    }
 }
 
 void ST7735_FillScreen(uint16_t color) {
-    ST7735_FillRectangle(0, 0, ST7735_WIDTH, ST7735_HEIGHT, color);
+    ST7735_ClearBuffer(color);
 }
 
 void ST7735_FillScreenFast(uint16_t color) {
-    ST7735_FillRectangleFast(0, 0, ST7735_WIDTH, ST7735_HEIGHT, color);
+    ST7735_ClearBuffer(color);
 }
 
 void ST7735_DrawImage(uint16_t x, uint16_t y, uint16_t w, uint16_t h, const uint16_t* data) {
@@ -296,10 +269,11 @@ void ST7735_DrawImage(uint16_t x, uint16_t y, uint16_t w, uint16_t h, const uint
     if((x + w - 1) >= ST7735_WIDTH) return;
     if((y + h - 1) >= ST7735_HEIGHT) return;
 
-    ST7735_Select();
-    ST7735_SetAddressWindow(x, y, x+w-1, y+h-1);
-    ST7735_WriteData((uint8_t*)data, sizeof(uint16_t)*w*h);
-    ST7735_Unselect();
+    for(uint16_t row = 0; row < h; row++) {
+        for(uint16_t col = 0; col < w; col++) {
+            back_buffer[y + row][x + col] = data[row * w + col];
+        }
+    }
 }
 
 void ST7735_InvertColors(bool invert) {
@@ -314,4 +288,80 @@ void ST7735_SetGamma(GammaDef gamma)
 	ST7735_WriteCommand(ST7735_GAMSET);
 	ST7735_WriteData((uint8_t *) &gamma, sizeof(gamma));
 	ST7735_Unselect();
+}
+
+// 局部刷新
+void ST7735_PartialRefresh(void) {
+    int min_x = ST7735_WIDTH, min_y = ST7735_HEIGHT;
+    int max_x = -1, max_y = -1;
+    int hasChanged = 0;
+
+    // 1. 遍历全图，找出前后帧不一致的区域边界
+    for (int y = 0; y < ST7735_HEIGHT; y++) {
+        for (int x = 0; x < ST7735_WIDTH; x++) {
+            if (back_buffer[y][x] != front_buffer[y][x]) {
+                hasChanged += 1;
+                if (x < min_x) min_x = x;
+                if (x > max_x) max_x = x;
+                if (y < min_y) min_y = y;
+                if (y > max_y) max_y = y;
+            }
+        }
+    }
+
+    // 2. 如果有变化，则进行局部刷新
+    if (hasChanged) {
+        // 注意：部分 ST7735 模组存在物理偏移，请根据屏幕实际情况补偿
+        uint8_t offset_x = ST7735_XSTART;
+        uint8_t offset_y = ST7735_YSTART;
+
+        ST7735_Select();
+
+        // 设置要刷新的脏矩形区域 (CASET 和 RASET)
+        ST7735_SetAddressWindow(min_x + offset_x, min_y + offset_y, max_x + offset_x, max_y + offset_y);
+
+        // 发送写内存命令 (RAMWR)
+        ST7735_WriteCommand(ST7735_RAMWR);
+
+        // 提取脏矩形内的像素数据并发送
+        for (int y = min_y; y <= max_y; y++) {
+            // 逐像素发送，每像素2字节 (RGB565)
+            for (int x = min_x; x <= max_x; x++) {
+                uint8_t pixel_data[] = { back_buffer[y][x] >> 8, back_buffer[y][x] & 0xFF };
+                ST7735_WriteData(pixel_data, sizeof(pixel_data));
+            }
+        }
+
+        ST7735_Unselect();
+
+        // 3. 刷新完成后，将 back_buffer 的内容同步到 front_buffer，准备下一帧对比
+        memcpy(front_buffer, back_buffer, sizeof(front_buffer));
+    }
+}
+
+void ST7735_Flush(void) {
+    // 全量刷新：将整个 back_buffer 写入屏幕
+    ST7735_Select();
+    ST7735_SetAddressWindow(ST7735_XSTART, ST7735_YSTART,
+                            ST7735_XSTART + ST7735_WIDTH - 1,
+                            ST7735_YSTART + ST7735_HEIGHT - 1);
+    ST7735_WriteCommand(ST7735_RAMWR);
+
+    for (int y = 0; y < ST7735_HEIGHT; y++) {
+        for (int x = 0; x < ST7735_WIDTH; x++) {
+            uint8_t pixel_data[] = { back_buffer[y][x] >> 8, back_buffer[y][x] & 0xFF };
+            ST7735_WriteData(pixel_data, sizeof(pixel_data));
+        }
+    }
+
+    ST7735_Unselect();
+    memcpy(front_buffer, back_buffer, sizeof(front_buffer));
+}
+
+void ST7735_ClearBuffer(uint16_t color) {
+    for (int y = 0; y < ST7735_HEIGHT; y++) {
+        for (int x = 0; x < ST7735_WIDTH; x++) {
+            back_buffer[y][x] = color;
+        }
+    }
 }

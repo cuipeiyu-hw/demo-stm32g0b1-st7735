@@ -258,6 +258,11 @@ void ST7735_DrawImage(uint16_t x, uint16_t y, uint16_t w, uint16_t h, const uint
 void ST7735_InvertColors(bool invert);
 void ST7735_SetGamma(GammaDef gamma);
 
+// 双缓冲刷新相关
+void ST7735_PartialRefresh(void);  // 局部刷新：仅刷新变化区域
+void ST7735_Flush(void);            // 全量刷新：将整个 back_buffer 写入屏幕
+void ST7735_ClearBuffer(uint16_t color);  // 仅清空缓冲区（不刷新屏幕）
+
 #ifdef __cplusplus
 }
 #endif

@@ -25,7 +25,9 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
+#include <stdio.h>
 #include <stdbool.h>
+#include <string.h>
 #include "app.h"
 #include "st7735.h"
 #include "fonts.h"
@@ -130,6 +132,7 @@ void MX_FREERTOS_Init(void) {
 }
 
 /* USER CODE BEGIN Header_StartDefaultTask */
+volatile static uint16_t fps_ms = 0;
 /**
   * @brief  Function implementing the defaultTask thread.
   * @param  argument: Not used
@@ -150,7 +153,7 @@ void StartDefaultTask(void *argument)
 
   // HAL_DMA_Start(DMA1, (uint32_t)ST7735_SPI_DMA_TX_BUFFER, (uint32_t)ST7735_SPI_DMA_TX_BUFFER_SIZE);
 
-    printf("App_Init\n");
+// printf("App_Init\n");
   App_Init();
 
     printf("Run loop\n");
@@ -161,6 +164,7 @@ void StartDefaultTask(void *argument)
     if (g_tick_10ms)
     {
       g_tick_10ms = false;
+      fps_ms+=10;
       App_Pre10ms();
     }
 
@@ -172,73 +176,109 @@ void StartDefaultTask(void *argument)
 }
 
 /* USER CODE BEGIN Header_StartLCDTask */
-uint8_t demo_idx = 0;
 
-void loop() {
-  switch (demo_idx)
-  {
-  case 0:
+// 局部刷新测试：静态背景 + 动态元素
+static uint32_t tick_count = 0;         // 运行计数
+static bool init_done = false;           // 初始化标志
+static int ball_x = 80, ball_y = 40;    // 小球位置
+static int ball_vx = 1, ball_vy = 1;    // 小球速度
+static char time_str[16] = "00:00";      // 时间字符串
 
-    // Check border
-    ST7735_FillScreen(ST7735_BLACK);
+// FPS 相关变量
+static uint32_t fps_tick_counter = 0;    // 用于 FPS 计算的计数器
+static char fps_display_str[8] = "0";     // 显示字符串
+static bool fps_color_toggle = false;    // 颜色切换标志
 
-    for(int x = 0; x < ST7735_WIDTH; x++) {
-      ST7735_DrawPixel(x, 0, ST7735_RED);
-      ST7735_DrawPixel(x, ST7735_HEIGHT-1, ST7735_RED);
+// 更新 FPS 数值和显示
+static void updateFpsDisplay(void) {
+  fps_tick_counter++;
+
+  // 每秒更新一次 FPS
+  if (fps_ms >= 1000) {
+    fps_ms = 0;
+
+    snprintf(fps_display_str, sizeof(fps_display_str), "%lu",
+             (unsigned long)fps_tick_counter);
+    fps_tick_counter = 0;
+    fps_color_toggle = !fps_color_toggle;  // 切换颜色
+
+
+    // 绘制 FPS 显示，颜色交替变化
+    uint16_t color = fps_color_toggle ? ST7735_RED : ST7735_CYAN;
+    ST7735_WriteString(0, 0, "FPS:", Font_7x10, color, ST7735_BLACK);
+    ST7735_WriteString(28, 0, fps_display_str, Font_7x10, color, ST7735_BLACK);
+  }
+}
+void lcdDemo(void) {
+    // 首次初始化：绘制静态背景
+    if (!init_done) {
+        // 填充背景
+        ST7735_FillScreen(ST7735_BLACK);
+
+        // 绘制边框
+        for (int x = 0; x < ST7735_WIDTH; x++) {
+            ST7735_DrawPixel(x, 0, ST7735_BLUE);
+            ST7735_DrawPixel(x, ST7735_HEIGHT - 1, ST7735_BLUE);
+        }
+        for (int y = 0; y < ST7735_HEIGHT; y++) {
+            ST7735_DrawPixel(0, y, ST7735_BLUE);
+            ST7735_DrawPixel(ST7735_WIDTH - 1, y, ST7735_BLUE);
+        }
+
+        // 绘制标题
+        ST7735_WriteString(20, 2, "Partial Refresh", Font_7x10, ST7735_CYAN, ST7735_BLACK);
+        //ST7735_WriteString(40, 12, "Test", Font_7x10, ST7735_CYAN, ST7735_BLACK);
+
+        // 绘制静态网格
+        for (int x = 20; x < ST7735_WIDTH - 20; x += 20) {
+            for (int y = 22; y < ST7735_HEIGHT - 2; y++) {
+                ST7735_DrawPixel(x, y, 0x1111);
+            }
+        }
+        for (int y = 22; y < ST7735_HEIGHT - 2; y += 10) {
+            for (int x = 20; x < ST7735_WIDTH - 20; x++) {
+                ST7735_DrawPixel(x, y, 0x1111);
+            }
+        }
+
+        init_done = true;
     }
 
-    for(int y = 0; y < ST7735_HEIGHT; y++) {
-      ST7735_DrawPixel(0, y, ST7735_RED);
-      ST7735_DrawPixel(ST7735_WIDTH-1, y, ST7735_RED);
+    // 绘制移动的小球 (10x10 像素方块)
+    // 先擦除旧位置
+    ST7735_FillRectangle(ball_x, ball_y, 10, 10, ST7735_BLACK);
+
+    // 更新位置
+    ball_x += ball_vx;
+    ball_y += ball_vy;
+
+    // 边界碰撞检测
+    if (ball_x <= 1 || ball_x >= ST7735_WIDTH - 11) {
+        ball_vx = -ball_vx;
+    }
+    if (ball_y <= 23 || ball_y >= ST7735_HEIGHT - 13) {
+        ball_vy = -ball_vy;
     }
 
-    break;
+    // 绘制新位置
+    ST7735_FillRectangle(ball_x, ball_y, 10, 10, ST7735_YELLOW);
 
-  case 1:
-    // Check fonts
-    ST7735_FillScreen(ST7735_BLACK);
-    ST7735_WriteString(0, 0, "Font_7x10, red on black, lorem ipsum dolor sit amet", Font_7x10, ST7735_RED, ST7735_BLACK);
-    ST7735_WriteString(0, 3*10, "Font_11x18, green, lorem ipsum", Font_11x18, ST7735_GREEN, ST7735_BLACK);
-    ST7735_WriteString(0, 3*10+3*18, "Font_16x26", Font_16x26, ST7735_BLUE, ST7735_BLACK);
-    break;
-  case 2:
-    // Check colors
-    ST7735_FillScreen(ST7735_BLACK);
-    ST7735_WriteString(0, 0, "BLACK", Font_11x18, ST7735_WHITE, ST7735_BLACK);
-    break;
-  case 3:
-    ST7735_FillScreen(ST7735_BLUE);
-    ST7735_WriteString(0, 0, "BLUE", Font_11x18, ST7735_BLACK, ST7735_BLUE);
-    break;
-  case 4:
-    ST7735_FillScreen(ST7735_RED);
-    ST7735_WriteString(0, 0, "RED", Font_11x18, ST7735_BLACK, ST7735_RED);
-    break;
-  case 5:
-    ST7735_FillScreen(ST7735_GREEN);
-    ST7735_WriteString(0, 0, "GREEN", Font_11x18, ST7735_BLACK, ST7735_GREEN);
-    break;
-  case 6:
-    ST7735_FillScreen(ST7735_CYAN);
-    ST7735_WriteString(0, 0, "CYAN", Font_11x18, ST7735_BLACK, ST7735_CYAN);
-    break;
-  case 7:
-    ST7735_FillScreen(ST7735_MAGENTA);
-    ST7735_WriteString(0, 0, "MAGENTA", Font_11x18, ST7735_BLACK, ST7735_MAGENTA);
-    break;
-  case 8:
-    ST7735_FillScreen(ST7735_YELLOW);
-    ST7735_WriteString(0, 0, "YELLOW", Font_11x18, ST7735_BLACK, ST7735_YELLOW);
-    break;
-  case 9:
-    ST7735_FillScreen(ST7735_WHITE);
-    ST7735_WriteString(0, 0, "WHITE", Font_11x18, ST7735_BLACK, ST7735_WHITE);
-    break;
-  }
-  demo_idx++;
-  if (demo_idx > 9) {
-    demo_idx = 0;
-  }
+    // 更新计时器显示
+    uint8_t sec = (tick_count / 100) % 60;
+    uint8_t min = (tick_count / 6000) % 60;
+    char old_time_str[16];
+    strcpy(old_time_str, time_str);
+    snprintf(time_str, sizeof(time_str), "%02u:%02u", min, sec);
+
+    // 擦除旧时间 (使用背景色)
+    ST7735_WriteString(55, 12, old_time_str, Font_11x18, ST7735_BLACK, ST7735_BLACK);
+    // 绘制新时间
+    ST7735_WriteString(55, 12, time_str, Font_11x18, ST7735_RED, ST7735_BLACK);
+
+    // 更新 FPS 显示
+    updateFpsDisplay();
+
+    tick_count++;
 }
 
 /**
@@ -253,11 +293,18 @@ void StartLCDTask(void *argument)
   printf("lcd task start\nset blk pin high\n");
   HAL_GPIO_WritePin(LCD_BLK_GPIO_Port, LCD_BLK_Pin, GPIO_PIN_SET);
   ST7735_Init();
-  ST7735_FillScreen(ST7735_BLACK);
+
+  // 首次全量刷新，显示静态背景
+  ST7735_ClearBuffer(ST7735_BLACK);
+  lcdDemo();
+  ST7735_Flush();
+
   /* Infinite loop */
   for(;;)
   {
-    loop();
+    lcdDemo();              // 更新 back_buffer 中的内容
+    ST7735_PartialRefresh(); // 只刷新变化区域
+    osDelay(6);
   }
   /* USER CODE END StartLCDTask */
 }
